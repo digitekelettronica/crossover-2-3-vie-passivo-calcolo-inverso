@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crossover passivo: disegna e calcola</title>
+<style>
+:root{--bg:#eef2f0;--p:#fff;--i:#142b25;--g:#b9c9c3;--a:#b5561d;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#10201c;--p:#172c26;--i:#e3efea;--g:#466058;--a:#f0a05a}}
+body{margin:0;padding:14px;background:var(--bg);color:var(--i);font:15px system-ui,sans-serif}
+h1{font-size:1.3rem;margin:0 0 8px}
+button,input{font:inherit;color:var(--i);background:var(--p);border:1px solid var(--g);border-radius:5px;padding:6px 10px;margin:2px}
+button.on{background:var(--a);color:var(--bg)}
+.box{background:var(--p);border:1px solid var(--g);overflow:auto;margin:8px 0}
+svg{display:block;width:100%;min-width:640px}
+text{fill:var(--i);font-size:12px}
+select{font:inherit;color:var(--i);background:var(--p);padding:6px}input[type=number]{width:6em}td{padding:3px 14px 3px 0;border-bottom:1px solid var(--g)}
+</style></head><body>
+<h1>Crossover passivo 2 e 3 vie</h1>
+<div><button id="b1" class="on" onclick="page(1)">Disegna lo schema</button><button id="b2" onclick="page(2)">Calcola i componenti</button><button id="b3" onclick="page(3)">Subwoofer</button></div>
+<div id="p1">
+<div id="tools"></div>
+<div><button onclick="load(2)">Esempio 2 vie</button><button onclick="load(3)">Esempio 3 vie</button><button onclick="undo()">Annulla</button><button onclick="save();parts=[];sel=null;draw()">Svuota</button></div>
+<label><input type="checkbox" id="bi" onchange="two()"> Due ingressi separati (woofer e medio-alti)</label>
+<div id="hint"></div>
+<div id="edit"></div>
+<div class="box"><svg id="s" viewBox="0 0 780 340"></svg></div>
+<div id="res"></div>
+<div class="box"><svg id="g" viewBox="0 0 780 300"></svg></div>
+</div>
+<div id="p2" hidden>
+<p>Vie <select id="nv"><option>2</option><option>3</option></select>
+Pendenza <select id="sl"><option value="6">6 dB/ott</option><option value="12" selected>12 dB/ott</option><option value="18">18 dB/ott</option></select></p>
+<p>Incrocio <input id="f1" type="number" value="3000" min="20"> Hz <span class="v3">Secondo incrocio <input id="f2" type="number" value="4000" min="20"> Hz</span></p>
+<p>Woofer <input id="zw" type="number" value="8" min="1"> Ω <span class="v3">Medio <input id="zm" type="number" value="8" min="1"> Ω</span> Tweeter <input id="zt" type="number" value="8" min="1"> Ω</p>
+<p>Potenza amplificatore woofer (IN) <input id="pw" type="number" value="100" min="1"> W RMS (sugli ohm del woofer)</p>
+<p><label><input type="checkbox" id="bi2" checked> Due ingressi separati</label> <span class="v2">Potenza amplificatore medio-alti (IN2) <input id="pw2" type="number" value="50" min="1"> W RMS (sugli ohm del medio, o del tweeter nel 2 vie)</span></p>
+<p>Sensibilità (dB 1W/1m): Woofer <input id="dw" type="number" value="89"> <span class="v3">Medio <input id="dm" type="number" value="92"></span> Tweeter <input id="dt" type="number" value="95"></p>
+<div id="out"></div>
+</div>
+<div id="p3" hidden>
+<p>Pendenza <select id="ssl"><option value="6">6 dB/ott</option><option value="12" selected>12 dB/ott</option><option value="18">18 dB/ott</option></select>
+Incrocio <input id="sf" type="number" value="100" min="20"> Hz</p>
+<p>Subwoofer <input id="sz" type="number" value="4" min="1"> Ω <input id="sd" type="number" value="87"> dB</p>
+<p>Satelliti <input id="tz" type="number" value="8" min="1"> Ω <input id="td" type="number" value="90"> dB (1W/1m)</p>
+<p>Potenza amplificatore <input id="sp" type="number" value="100" min="1"> W RMS (sugli ohm del subwoofer)</p>
+<div id="sout"></div>
+</div>
+<script>
+const T={sel:'Modifica',W:'Filo',I:'IN2',C:'Condensatore',L:'Bobina',R:'Resistenza',SW:'Woofer',SM:'Medio',ST:'Tweeter',del:'Cancella'};
+const DEF={C:4.7,L:.5,R:8,SW:8,SM:8,ST:8},U={C:'µF',L:'mH',R:'Ω',SW:'Ω',SM:'Ω',ST:'Ω'};
+const COL={SW:'#2f7fd0',SM:'#2e9e5b',ST:'#d0485f'};
+let tool='sel',parts=[],first=null,sel=null,hist=[];
+const $=id=>document.getElementById(id),X=x=>30+x*48,Y=y=>30+y*52;
+const save=()=>{hist.push(JSON.stringify(parts))};
+function undo(){if(hist.length){parts=JSON.parse(hist.pop());sel=null;draw()}}
+function setTool(t){tool=t;first=sel=null;draw()}
+let vieEs=2;
+function two(){load(vieEs)}
+function load(n){
+ vieEs=n;
+ save();parts=[];sel=null;
+ const add=(t,a,b,c,d,v)=>parts.push({t,a:[a,b],b:[c,d],v});
+ const bi=$('bi').checked;
+ add('W',0,1,0,0);add('W',0,5,bi?4:14,5);
+ const br=n==2?[['SW',1,.72,5.6],['ST',7,.72,5.6]]:[['SW',1,3.6,28],['SM',6],['ST',11,.45,3.5]];
+ const fine=br[br.length-1][1];
+ if(bi){add('W',0,0,br[0][1],0);add('W',br[1][1],0,15,0);add('W',15,0,15,1);add('W',br[1][1],5,15,5)}
+ else add('W',0,0,fine,0);
+ for(const[s,x,l,c]of br){
+  add('W',x,0,x,1);let e=x+2;
+  if(s=='SW'){add('L',x,1,e,1,l);add('C',e,1,e,5,c)}
+  else if(s=='ST'){add('C',x,1,e,1,c);add('L',e,1,e,5,l)}
+  else{add('C',x,1,x+1,1,28);add('L',x+1,1,x+1,5,3.6);add('L',x+1,1,e,1,.45);add('C',e,1,e,5,3.5)}
+  add('W',e,1,x+3,1);add(s,x+3,1,x+3,5,8);
+ }
+ if(bi)parts.push({t:'I',a:[15,1],b:[15,5]});
+ draw();
+}
+$('s').onclick=e=>{
+ const m=new DOMPoint(e.clientX,e.clientY).matrixTransform($('s').getScreenCTM().inverse());
+ if(tool=='sel'||tool=='del'){
+  let best=-1,d=18;
+  parts.forEach((p,i)=>{const ax=X(p.a[0]),ay=Y(p.a[1]),dx=X(p.b[0])-ax,dy=Y(p.b[1])-ay;
+   const t=Math.max(0,Math.min(1,((m.x-ax)*dx+(m.y-ay)*dy)/(dx*dx+dy*dy))),h=Math.hypot(m.x-ax-t*dx,m.y-ay-t*dy);
+   const u=p.t=='I'?Math.min(Math.hypot(m.x-ax,m.y-ay),Math.hypot(m.x-ax-dx,m.y-ay-dy)):h;
+   if(u<d){d=u;best=i}});
+  if(tool=='del'&&best>=0){save();parts.splice(best,1)}
+  sel=tool=='sel'&&best>=0?parts[best]:null;
+ }else{
+  const q=[Math.max(0,Math.min(15,Math.round((m.x-30)/48))),Math.max(0,Math.min(5,Math.round((m.y-30)/52)))];
+  if(!first)first=q;
+  else{if(first+''!=q+''){save();if(tool=='I')parts=parts.filter(p=>p.t!='I');parts.push({t:tool,a:first,b:q,v:DEF[tool]})}first=null}
+ }
+ draw();
+};
+function draw(){
+ $('tools').innerHTML=Object.entries(T).map(([k,n])=>`<button class="${k==tool?'on':''}" onclick="setTool('${k}')">${n}</button>`).join('');
+ $('hint').textContent=tool=='I'?'IN2: tocca prima il punto del +, poi quello del −.':tool=='sel'?'Tocca un componente per cambiarne il valore.':tool=='del'?'Tocca ciò che vuoi eliminare.':'Tocca due punti della griglia: inizio e fine.';
+ $('edit').innerHTML=sel&&sel.t!='W'&&sel.t!='I'?`${T[sel.t]}: <input id="v" type="number" step="any" min="0" value="${sel.v}"> ${U[sel.t]}`:'';
+ if($('v'))$('v').onchange=e=>{const v=+e.target.value;if(v>0){save();const i=parts.indexOf(sel);sel.v=v;sel=parts[i];draw()}};
+ let h='';
+ for(let x=0;x<16;x++)for(let y=0;y<6;y++)h+=`<circle cx="${X(x)}" cy="${Y(y)}" r="2" fill="var(--g)"/>`;
+ for(const p of parts){
+  if(p.t=='I'){[p.a,p.b].forEach((q,i)=>h+=`<circle cx="${X(q[0])}" cy="${Y(q[1])}" r="6" fill="var(--a)"/><text x="${X(q[0])-22}" y="${Y(q[1])+(i?18:22)}">IN2 ${i?'−':'+'}</text>`);continue}
+  const ax=X(p.a[0]),ay=Y(p.a[1]),dx=X(p.b[0])-ax,dy=Y(p.b[1])-ay,len=Math.hypot(dx,dy),m=len/2;
+  const c=p==sel?'var(--a)':COL[p.t]||'var(--i)';
+  let s=`M0 0H${len}`;
+  if(p.t=='C')s=`M0 0H${m-4}M${m-4} -11V11M${m+4} -11V11M${m+4} 0H${len}`;
+  if(p.t=='L')s=`M0 0H${m-16}`+'a4 5 0 0 1 8 0'.repeat(4)+`H${len}`;
+  if(p.t=='R')s=`M0 0H${m-14}v-6h28v12h-28v-6M${m+14} 0H${len}`;
+  if(p.t[0]=='S')s=`M0 0H${m-7}v-7h14v14h-14v-7M${m-7} -7l-9 -8M${m-7} 7l-9 8M${m-16} -15V15M${m+7} 0H${len}`;
+  h+=`<g transform="translate(${ax} ${ay}) rotate(${Math.atan2(dy,dx)*180/Math.PI})"><path d="${s}" fill="none" stroke="${c}" stroke-width="2"/><circle r="3"/><circle cx="${len}" r="3"/></g>`;
+  if(p.t!='W'&&p.t!='I')h+=`<text x="${ax+dx/2+(dx?-18:12)}" y="${ay+dy/2+(dx?-16:26)}">${p.v} ${U[p.t]}</text>`;
+ }
+ h+=`<text x="4" y="${Y(1)-6}">IN +</text><text x="4" y="${Y(5)+18}">IN −</text>`;
+ for(const y of[1,5])h+=`<circle cx="${X(0)}" cy="${Y(y)}" r="6" fill="var(--a)"/>`;
+ if(first)h+=`<circle cx="${X(first[0])}" cy="${Y(first[1])}" r="7" fill="none" stroke="var(--a)" stroke-width="3"/>`;
+ $('s').innerHTML=h;calc();
+}
+// numeri complessi [re,im]
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1]],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
+const mul=(a,b)=>[a[0]*b[0]-a[1]*b[1],a[0]*b[1]+a[1]*b[0]];
+const div=(a,b)=>{const d=b[0]*b[0]+b[1]*b[1];return[(a[0]*b[0]+a[1]*b[1])/d,(a[1]*b[0]-a[0]*b[1])/d]};
+function nodes(){
+ const par={},find=k=>{par[k]??=k;return par[k]==k?k:par[k]=find(par[k])};
+ const pts=[[0,1],[0,5],...parts.flatMap(p=>[p.a,p.b])];
+ for(const w of parts.filter(p=>p.t=='W'))for(const q of pts){
+  const dx=w.b[0]-w.a[0],dy=w.b[1]-w.a[1],ex=q[0]-w.a[0],ey=q[1]-w.a[1],t=ex*dx+ey*dy;
+  if(dx*ey==dy*ex&&t>=0&&t<=dx*dx+dy*dy)par[find(q+'')]=find(w.a+'');
+ }
+ for(const p of parts)if(p.t=='I'){par[find(p.a+'')]=find('0,1');par[find(p.b+'')]=find('0,5')}
+ return q=>find(q+'');
+}
+// analisi nodale a una frequenza, ingresso 1 V
+function solve(f,N){
+ const w=2*Math.PI*f,hi=N([0,1]),gnd=N([0,5]),els=parts.filter(p=>p.t!='W'&&p.t!='I');
+ const ids=[...new Set(els.flatMap(p=>[N(p.a),N(p.b)]))].filter(n=>n!=hi&&n!=gnd),n=ids.length;
+ const M=ids.map((_,i)=>Array.from({length:n+1},(_,j)=>[i==j?1e-9:0,0]));
+ for(const p of els){
+  const y=p.t=='C'?[0,w*p.v*1e-6]:p.t=='L'?[0,-1/(w*p.v*1e-3)]:[1/p.v,0];
+  for(const[a,b]of[[N(p.a),N(p.b)],[N(p.b),N(p.a)]]){
+   const i=ids.indexOf(a),j=ids.indexOf(b);if(i<0)continue;
+   M[i][i]=add(M[i][i],y);
+   if(j>=0)M[i][j]=sub(M[i][j],y);else if(b==hi)M[i][n]=add(M[i][n],y);
+  }
+ }
+ for(let c=0;c<n;c++){
+  let r=c;for(let k=c+1;k<n;k++)if(Math.hypot(...M[k][c])>Math.hypot(...M[r][c]))r=k;
+  [M[c],M[r]]=[M[r],M[c]];
+  for(let k=0;k<n;k++)if(k!=c){const q=div(M[k][c],M[c][c]);for(let j=c;j<=n;j++)M[k][j]=sub(M[k][j],mul(q,M[c][j]))}
+ }
+ const V=k=>k==hi?[1,0]:k==gnd?[0,0]:div(M[ids.indexOf(k)][n],M[ids.indexOf(k)][ids.indexOf(k)]);
+ return els.filter(p=>p.t[0]=='S').map(p=>20*Math.log10(Math.hypot(...sub(V(N(p.a)),V(N(p.b))))+1e-6));
+}
+const fmt=f=>f<1000?Math.round(f)+' Hz':(f/1000).toFixed(2)+' kHz';
+function calc(){
+ const N=nodes(),sp=parts.filter(p=>p.t[0]=='S');
+ const F=Array.from({length:601},(_,i)=>20*1000**(i/600));
+ const D=N([0,1])==N([0,5])||!sp.length?null:F.map(f=>solve(f,N));
+ const gx=f=>40+730*Math.log(f/20)/Math.log(1000),gy=d=>20+(6-Math.max(-42,d))*5.5;
+ let h='';
+ for(const f of[20,50,100,200,500,1000,2000,5000,10000,20000])h+=`<path d="M${gx(f)} 20V284" stroke="var(--g)"/><text x="${gx(f)-10}" y="297">${f<1000?f:f/1000+'k'}</text>`;
+ for(let d=6;d>=-42;d-=6)h+=`<path d="M40 ${gy(d)}H770" stroke="var(--g)"/><text x="6" y="${gy(d)+4}">${d} dB</text>`;
+ let out=[];
+ if(!D)out=[sp.length?'Ingresso in cortocircuito: controlla i fili.':'Aggiungi almeno un altoparlante collegato tra IN + e IN −.'];
+ else{
+  sp.forEach((p,k)=>{
+   const c=D.map(r=>r[k]),mx=Math.max(...c),ok=c.map((v,i)=>v>=mx-3?i:-1).filter(i=>i>=0);
+   h+=`<path d="${c.map((v,i)=>(i?'L':'M')+gx(F[i])+' '+gy(v)).join('')}" fill="none" stroke="${COL[p.t]}" stroke-width="2.5"/>`;
+   if(mx<-40){out.push(`${T[p.t]}: nessun segnale, controlla i collegamenti.`);return}
+   const lo=ok[0],up=ok[ok.length-1];
+   out.push(`<b style="color:${COL[p.t]}">${T[p.t]}</b>: banda a −3 dB da ${lo?fmt(F[lo]):'sotto 20 Hz'} a ${up<600?fmt(F[up]):'oltre 20 kHz'}`);
+  });
+  const ord=['SW','SM','ST'],s=sp.map((p,k)=>({t:p.t,k})).sort((a,b)=>ord.indexOf(a.t)-ord.indexOf(b.t));
+  for(let j=1;j<s.length;j++){
+   const a=s[j-1],b=s[j];if(a.t==b.t)continue;
+   for(let i=1;i<601;i++)if(D[i-1][a.k]>D[i-1][b.k]&&D[i][a.k]<=D[i][b.k]){
+    out.unshift(`<b>Incrocio ${T[a.t]} / ${T[b.t]}: ${fmt(F[i])}</b> (${D[i][a.k].toFixed(1)} dB)`);
+    h+=`<path d="M${gx(F[i])} 20V284" stroke="var(--a)" stroke-dasharray="5 4"/>`;break}
+  }
+ }
+ $('res').innerHTML=out.join('<br>');$('g').innerHTML=h;
+}
+
+function page(n){for(const i of[1,2,3]){$('p'+i).hidden=n!=i;$('b'+i).className=n==i?'on':''}}
+let o,Vr,volt;
+ const n=x=>x<10?x.toFixed(2):x.toFixed(1);
+ const taglia=(x,a)=>a.find(t=>t>=x)??'oltre '+a[a.length-1];
+ const bob=R=>{const I=Vr/R;return`${n(I)} A (${Math.round(I*I*R)} W), filo ≥ ${taglia(Math.sqrt(I/Math.PI),[.5,.7,1,1.2,1.4,1.8,2,2.5])} mm`};
+ // filtri Butterworth, nell'ordine dall'amplificatore all'altoparlante
+ const flt=(hp,f,R)=>{
+  const C=k=>`${n(k/(f*R)*1e6)} µF</b> ≥ ${volt} V<b>`,L=k=>`${n(k*R/f*1000)} mH</b> ${bob(R)}<b>`;
+  const S=hp?'Condensatore':'Bobina',P=hp?'Bobina':'Condensatore',s=hp?C:L,p=hp?L:C;
+  if(o==6)return[[S,'serie',s(.1592)]];
+  if(o==12)return[[S,'serie',s(hp?.1125:.2251)],[P,'parallelo',p(hp?.2251:.1125)]];
+  return hp?[[S,'serie',C(.1061)],[P,'parallelo',L(.1194)],[S,'serie',C(.3183)]]:[[S,'serie',L(.2387)],[P,'parallelo',C(.2122)],[S,'serie',L(.0796)]];
+ };
+function dim(){
+ const three=$('nv').value==3;o=+$('sl').value;
+ document.querySelectorAll('.v3').forEach(e=>e.hidden=!three);
+ const v=id=>+$(id).value,f1=v('f1'),f2=v('f2');
+ if(!(f1>0&&v('zw')>0&&v('zt')>0&&(!three||(f2>f1&&v('zm')>0)))){$('out').textContent='Controlla i valori: tutti positivi e secondo incrocio più alto del primo.';return}
+ if(!(v('pw')>0)){$('out').textContent='Inserisci la potenza in watt.';return}
+ // tensione efficace dell'amplificatore e taglie commerciali
+ Vr=Math.sqrt(v('pw')*v('zw'));
+ volt=taglia(Vr*Math.SQRT2*1.5,[50,63,100,160,250,400,630]);
+ // attenuazione a parità di tensione, riferita al woofer
+ const liv=(d,z)=>v(d)-10*Math.log10(v(z)),note=[];
+ const pad=(nome,d,Z)=>{
+  const A=liv(d,Z==='zm'?'zm':'zt')-liv('dw','zw'),R=v(Z);
+  if(A<.5){if(A<-.5)note.push(`${nome}: rende ${n(-A)} dB meno del woofer, l’L-pad non può recuperarli.`);return[]}
+  const g=10**(-A/20),P=Vr*Vr/R,w=x=>`</b> dissipa ${n(x)} W, usa ${taglia(x*1.5,[5,10,15,20,25,50,100,200])} W<b>`;
+  note.push(`${nome}: attenuazione ${n(A)} dB.`);
+  return[['Resistenza R1 (L-pad)','serie',n(R*(1-g))+' Ω '+w(P*(1-g))],['Resistenza R2 (L-pad)','parallelo al diffusore',n(R*g/(1-g))+' Ω '+w(P*g*(1-g))]];
+ };
+ const bi=$('bi2').checked;
+ document.querySelectorAll('.v2').forEach(e=>e.hidden=!bi);
+ if(bi&&!(v('pw2')>0)){$('out').textContent='Inserisci la potenza del secondo amplificatore.';return}
+ const Vr1=Vr,vie=[[(bi?'Ingresso 1: ':'')+'Woofer (passa-basso)',flt(false,f1,v('zw'))]];
+ if(bi){Vr=Math.sqrt(v('pw2')*v(three?'zm':'zt'));volt=taglia(Vr*Math.SQRT2*1.5,[50,63,100,160,250,400,630])}
+ if(three)vie.push([(bi?'Ingresso 2: ':'')+'Medio (passa-banda)',[...flt(true,f1,v('zm')),...flt(false,f2,v('zm')),...pad('Medio','dm','zm')]]);
+ vie.push([(bi?'Ingresso 2: ':'')+'Tweeter (passa-alto)',[...flt(true,three?f2:f1,v('zt')),...pad('Tweeter','dt','zt')]]);
+ let h=vie.map(([t,r])=>`<h3>${t}</h3><table>${r.map(x=>`<tr><td>${x[0]}</td><td>in ${x[1]}</td><td><b>${x[2]}</b></td></tr>`).join('')}</table>`).join('');
+ h+='<p>I componenti sono elencati dall’amplificatore verso il diffusore.</p>';
+ if(o==12)h+=three?'<p>Collega il medio a polarità invertita.</p>':'<p>Collega il tweeter a polarità invertita.</p>';
+ if(three&&f2<8*f1)h+='<p>Incroci a meno di 3 ottave: nel 3 vie i filtri interagiscono e i tagli reali si spostano.</p>';
+ h+=note.map(t=>`<p>${t}</p>`).join('');
+ h+=`<p>Condensatori non polarizzati, meglio in film. Tensione dell’amplificatore: ${n(Vr1)} V RMS${bi?`, medio-alti ${n(Vr)} V RMS. Gli L-pad presuppongono lo stesso guadagno sui due amplificatori: se puoi regolare il volume di ciascuno, allinea i livelli da lì`:''}. Potenze calcolate nel caso peggiore (segnale continuo alla massima potenza).</p>`;
+ $('out').innerHTML=h;
+}
+$('p2').oninput=dim;dim();
+function subw(){
+ const v=id=>+$(id).value,f=v('sf'),Zs=v('sz'),Zt=v('tz');
+ if(!(f>0&&Zs>0&&Zt>0&&v('sp')>0)){$('sout').textContent='Controlla i valori: devono essere tutti positivi.';return}
+ o=+$('ssl').value;Vr=Math.sqrt(v('sp')*Zs);volt=taglia(Vr*Math.SQRT2*1.5,[50,63,100,160,250,400,630]);
+ const vie=[['Subwoofer (passa-basso)',flt(false,f,Zs)],['Satelliti (passa-alto)',flt(true,f,Zt)]];
+ // L-pad sul diffusore che rende di più
+ const A=v('td')-10*Math.log10(Zt)-(v('sd')-10*Math.log10(Zs));let nota='Livelli già allineati: L-pad non necessario.';
+ if(Math.abs(A)>=.5){
+  const i=A>0?1:0,R=i?Zt:Zs,g=10**(-Math.abs(A)/20),P=Vr*Vr/R;
+  const w=x=>`</b> dissipa ${n(x)} W, usa ${taglia(x*1.5,[5,10,15,20,25,50,100,200])} W<b>`;
+  vie[i][1].push(['Resistenza R1 (L-pad)','serie',n(R*(1-g))+' Ω '+w(P*(1-g))],['Resistenza R2 (L-pad)','parallelo al diffusore',n(R*g/(1-g))+' Ω '+w(P*g*(1-g))]);
+  nota=`L-pad su ${i?'satelliti':'subwoofer'}: attenuazione ${n(Math.abs(A))} dB.`;
+ }
+ let h=vie.map(([t,r])=>`<h3>${t}</h3><table>${r.map(x=>`<tr><td>${x[0]}</td><td>in ${x[1]}</td><td><b>${x[2]}</b></td></tr>`).join('')}</table>`).join('');
+ h+=`<p>${nota}</p>`;
+ if(o==12)h+='<p>Collega il subwoofer a polarità invertita.</p>';
+ h+='<p>A frequenze così basse bobine e condensatori diventano grandi e costosi: usa condensatori non polarizzati e bobine con nucleo dimensionato per la corrente. Un filtro attivo prima dell’amplificatore è spesso la scelta migliore.</p>';
+ $('sout').innerHTML=h;
+}
+$('p3').oninput=subw;subw();
+load(2);hist=[];
+</script></body></html>
